@@ -3,10 +3,10 @@ const sql = require("mssql");
 require("dotenv").config();
 let DefaultAzureCredential;
 try {
-  // lazy require so local installs without @azure/identity still work until we add the dependency
-  DefaultAzureCredential = require("@azure/identity").DefaultAzureCredential;
+    // lazy require so local installs without @azure/identity still work until we add the dependency
+    DefaultAzureCredential = require("@azure/identity").DefaultAzureCredential;
 } catch (e) {
-  DefaultAzureCredential = null;
+    DefaultAzureCredential = null;
 }
 
 const app = express();
@@ -17,53 +17,53 @@ const connectionString = process.env.SQL_CONNECTION_STRING || "";
 const useManagedIdentity = (process.env.SQL_USE_MANAGED_IDENTITY || "false").toLowerCase() === "true";
 
 if (!useManagedIdentity && !connectionString) {
-  throw new Error("SQL_CONNECTION_STRING environment variable is not set and Managed Identity is not enabled");
+    throw new Error("SQL_CONNECTION_STRING environment variable is not set and Managed Identity is not enabled");
 }
 
 let poolPromise = null;
 async function getPool() {
-  if (!useManagedIdentity) {
-    if (!poolPromise) {
-      poolPromise = sql.connect(connectionString);
+    if (!useManagedIdentity) {
+        if (!poolPromise) {
+            poolPromise = sql.connect(connectionString);
+        }
+        return poolPromise;
     }
-    return poolPromise;
-  }
 
-  // Managed Identity flow: acquire AAD token and connect using access token
-  if (!DefaultAzureCredential) {
-    throw new Error("@azure/identity is required for Managed Identity. Install the dependency or disable SQL_USE_MANAGED_IDENTITY.");
-  }
-
-  const server = process.env.SQL_SERVER;
-  const database = process.env.SQL_DATABASE;
-  if (!server || !database) {
-    throw new Error("For Managed Identity, set SQL_SERVER and SQL_DATABASE environment variables (e.g. myserver.database.windows.net and mydb)");
-  }
-
-  // Always request a fresh token to avoid expiry during use. For higher performance, implement token refresh caching.
-  const credential = new DefaultAzureCredential();
-  const tokenResponse = await credential.getToken("https://database.windows.net/.default");
-  const accessToken = tokenResponse && tokenResponse.token;
-  if (!accessToken) {
-    throw new Error("Failed to acquire access token for Azure SQL via Managed Identity");
-  }
-
-  const config = {
-    server: server,
-    options: {
-      encrypt: true,
-      database: database
-    },
-    authentication: {
-      type: 'azure-active-directory-access-token',
-      options: {
-        token: accessToken
-      }
+    // Managed Identity flow: acquire AAD token and connect using access token
+    if (!DefaultAzureCredential) {
+        throw new Error("@azure/identity is required for Managed Identity. Install the dependency or disable SQL_USE_MANAGED_IDENTITY.");
     }
-  };
 
-  // return a new connection (not cached) to ensure token validity for each request
-  return sql.connect(config);
+    const server = process.env.SQL_SERVER;
+    const database = process.env.SQL_DATABASE;
+    if (!server || !database) {
+        throw new Error("For Managed Identity, set SQL_SERVER and SQL_DATABASE environment variables (e.g. myserver.database.windows.net and mydb)");
+    }
+
+    // Always request a fresh token to avoid expiry during use. For higher performance, implement token refresh caching.
+    const credential = new DefaultAzureCredential();
+    const tokenResponse = await credential.getToken("https://database.windows.net/.default");
+    const accessToken = tokenResponse && tokenResponse.token;
+    if (!accessToken) {
+        throw new Error("Failed to acquire access token for Azure SQL via Managed Identity");
+    }
+
+    const config = {
+        server: server,
+        options: {
+            encrypt: true,
+            database: database
+        },
+        authentication: {
+            type: 'azure-active-directory-access-token',
+            options: {
+                token: accessToken
+            }
+        }
+    };
+
+    // return a new connection (not cached) to ensure token validity for each request
+    return sql.connect(config);
 }
 
 app.get("/", async (req, res) => {
