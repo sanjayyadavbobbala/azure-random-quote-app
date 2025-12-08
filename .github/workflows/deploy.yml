@@ -67,13 +67,15 @@ jobs:
         echo "Exporting backend variables"
         echo "TF_BACKEND_RG=$BACKEND_RG" >> $GITHUB_ENV
         echo "TF_STORAGE_NAME=$STORAGE_NAME" >> $GITHUB_ENV
+        # export a sanitized lowercase prefix to use as the backend key prefix (matches local migration)
+        echo "TF_KEY_PREFIX=$PREFIX_LOWER" >> $GITHUB_ENV
 
     - name: Terraform Init (with backend)
       working-directory: terraform
       env:
         TF_BACKEND_RG: ${{ env.TF_BACKEND_RG }}
         TF_STORAGE_NAME: ${{ env.TF_STORAGE_NAME }}
-        TF_KEY_PREFIX: ${{ secrets.TF_VAR_prefix }}
+        TF_KEY_PREFIX: ${{ env.TF_KEY_PREFIX }}
       run: |
         # initialize terraform with azurerm backend pointing to created storage
         terraform init -backend-config="resource_group_name=${TF_BACKEND_RG}" \
