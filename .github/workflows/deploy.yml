@@ -97,6 +97,8 @@ jobs:
         TF_VAR_app_service_sku: ${{ secrets.TF_VAR_app_service_sku }}
         TF_VAR_github_owner: sanjayyadavbobbala
         TF_VAR_github_repo: azure-random-quote-app
+        TF_VAR_github_oidc_app_object_id: "9f9098a1-d98b-4f36-8cc1-852ef29ab9ec"
+        TF_VAR_github_oidc_app_client_id: "313d2d81-02a7-4d85-9d5e-ff3c89951d46"
       run: terraform apply -auto-approve
 
     - name: Create App package

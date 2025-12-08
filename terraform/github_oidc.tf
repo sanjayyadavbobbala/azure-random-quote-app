@@ -27,26 +27,29 @@ variable "github_branch" {
   default     = "main"
 }
 
-# Look for the existing AD application. If not found, create it.
-# This approach allows CI to use bootstrap credentials without needing full AD permissions.
-data "azuread_application" "existing_github_oidc_app" {
-  display_name = "${var.prefix}-github-oidc-app"
+variable "github_oidc_app_object_id" {
+  type        = string
+  description = "Object ID of the existing GitHub OIDC Azure AD application"
+  default     = ""  # if empty, will be looked up by display name
 }
 
-# Use the existing app if found; otherwise, create one
+variable "github_oidc_app_client_id" {
+  type        = string
+  description = "Client ID of the existing GitHub OIDC Azure AD application"
+  default     = ""  # if empty, will be retrieved from created app
+}
+
+# If app_object_id is not provided, create it
 locals {
-  github_oidc_app_exists = try(data.azuread_application.existing_github_oidc_app.object_id != null && data.azuread_application.existing_github_oidc_app.object_id != "", false)
+  github_oidc_app_exists    = var.github_oidc_app_object_id != ""
+  github_oidc_app_object_id = var.github_oidc_app_object_id != "" ? var.github_oidc_app_object_id : azuread_application.github_oidc_app[0].object_id
+  github_oidc_client_id     = var.github_oidc_app_client_id != "" ? var.github_oidc_app_client_id : azuread_application.github_oidc_app[0].client_id
 }
 
+# Only create the AD app if not already in state (count-based approach)
 resource "azuread_application" "github_oidc_app" {
   count        = local.github_oidc_app_exists ? 0 : 1
   display_name = "${var.prefix}-github-oidc-app"
-}
-
-# Reference existing app if it exists, otherwise use the newly created one
-locals {
-  github_oidc_app_object_id = local.github_oidc_app_exists ? data.azuread_application.existing_github_oidc_app.object_id : azuread_application.github_oidc_app[0].object_id
-  github_oidc_client_id     = local.github_oidc_app_exists ? data.azuread_application.existing_github_oidc_app.client_id : azuread_application.github_oidc_app[0].client_id
 }
 
 resource "azuread_service_principal" "github_oidc_sp" {
@@ -55,7 +58,7 @@ resource "azuread_service_principal" "github_oidc_sp" {
 
 # Federated identity credential to allow GitHub Actions OIDC tokens
 resource "azuread_application_federated_identity_credential" "github_fed" {
-  application_id = local.github_oidc_app_object_id
+  application_id = "/applications/${local.github_oidc_app_object_id}"
   display_name   = "github-${var.prefix}-cred"
   issuer         = "https://token.actions.githubusercontent.com"
   subject        = "repo:${var.github_owner}/${var.github_repo}:ref:refs/heads/${var.github_branch}"
@@ -64,7 +67,7 @@ resource "azuread_application_federated_identity_credential" "github_fed" {
 
 # Add federated identity for environment:production subject claim (for GitHub Actions environments)
 resource "azuread_application_federated_identity_credential" "github_fed_env" {
-  application_id = local.github_oidc_app_object_id
+  application_id = "/applications/${local.github_oidc_app_object_id}"
   display_name   = "github-${var.prefix}-env-production-cred"
   issuer         = "https://token.actions.githubusercontent.com"
   subject        = "repo:${var.github_owner}/${var.github_repo}:environment:production"
