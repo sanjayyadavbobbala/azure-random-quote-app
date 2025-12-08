@@ -1,0 +1,15 @@
+{
+    "name": "azure-random-quote-app",
+    "version": "1.0.0",
+    "description": "Public web app that shows a random quote from Azure SQL",
+    "main": "index.js",
+    "scripts": {
+        "start": "node index.js"
+    },
+    "dependencies": {
+        "dotenv": "^16.4.0",
+        "express": "^4.19.0",
+        "mssql": "^10.0.0",
+        "@azure/identity": "^4.13.0"
+    }
+}

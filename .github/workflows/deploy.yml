@@ -1,0 +1,179 @@
+name: CI/CD — Terraform, Deploy, Seed
+
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Login to Azure (Service Principal credentials)
+      if: ${{ secrets.AZURE_CREDENTIALS != '' }}
+      uses: azure/login@v1
+      with:
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+    - name: Login to Azure (OIDC — GitHub Workload Identity)
+      if: ${{ secrets.AZURE_CREDENTIALS == '' }}
+      uses: azure/login@v1
+      with:
+        client-id: ${{ secrets.AZURE_OIDC_CLIENT_ID }}
+        tenant-id: ${{ secrets.TF_VAR_tenant_id }}
+        subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+    - name: Setup Terraform
+      uses: hashicorp/setup-terraform@v2
+      with:
+        terraform_version: '1.6.0'
+
+    - name: Create remote backend (Storage Account & Container)
+      env:
+        PREFIX: ${{ secrets.TF_VAR_prefix }}
+        LOCATION: ${{ secrets.TF_VAR_location }}
+      run: |
+        set -euo pipefail
+        PREFIX_LOWER=$(echo "$PREFIX" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cut -c1-16)
+        BACKEND_RG="${PREFIX_LOWER}-tfstate-rg"
+        STORAGE_NAME="${PREFIX_LOWER}tfst"
+
+        echo "Creating resource group $BACKEND_RG"
+        az group create -n $BACKEND_RG -l $LOCATION
+
+        echo "Creating storage account $STORAGE_NAME"
+        az storage account create -n $STORAGE_NAME -g $BACKEND_RG -l $LOCATION --sku Standard_LRS --kind StorageV2
+
+        echo "Creating storage container tfstate"
+        az storage container create -n tfstate --account-name $STORAGE_NAME || true
+
+        echo "Exporting backend variables"
+        echo "TF_BACKEND_RG=$BACKEND_RG" >> $GITHUB_ENV
+        echo "TF_STORAGE_NAME=$STORAGE_NAME" >> $GITHUB_ENV
+
+    - name: Terraform Init (with backend)
+      env:
+        TF_BACKEND_RG: ${{ env.TF_BACKEND_RG }}
+        TF_STORAGE_NAME: ${{ env.TF_STORAGE_NAME }}
+        TF_KEY_PREFIX: ${{ secrets.TF_VAR_prefix }}
+      run: |
+        # initialize terraform with azurerm backend pointing to created storage
+        terraform init -backend-config="resource_group_name=${TF_BACKEND_RG}" \
+          -backend-config="storage_account_name=${TF_STORAGE_NAME}" \
+          -backend-config="container_name=tfstate" \
+          -backend-config="key=${TF_KEY_PREFIX}.terraform.tfstate"
+
+    - name: Terraform Apply
+      env:
+        TF_VAR_prefix: ${{ secrets.TF_VAR_prefix }}
+        TF_VAR_location: ${{ secrets.TF_VAR_location }}
+        TF_VAR_environment: ${{ secrets.TF_VAR_environment }}
+        TF_VAR_sql_admin_login: ${{ secrets.TF_VAR_sql_admin_login }}
+        TF_VAR_sql_admin_password: ${{ secrets.TF_VAR_sql_admin_password }}
+        TF_VAR_tenant_id: ${{ secrets.TF_VAR_tenant_id }}
+        TF_VAR_key_vault_admin_object_id: ${{ secrets.TF_VAR_key_vault_admin_object_id }}
+        TF_VAR_app_service_sku: ${{ secrets.TF_VAR_app_service_sku }}
+      run: terraform apply -auto-approve
+
+    - name: Create App package
+      run: |
+        cd app
+        zip -r ../app.zip .
+
+    - name: Deploy Web App (zip)
+      run: |
+        RG="${{ secrets.TF_VAR_prefix }}-rg"
+        APP_NAME="${{ secrets.TF_VAR_prefix }}-quote-web"
+        az webapp deploy --resource-group $RG --name $APP_NAME --src-path app.zip
+
+    - name: Seed DB (run transient Azure Container Instance)
+      env:
+        SQL_USER: ${{ secrets.TF_VAR_sql_admin_login }}
+        SQL_PASS: ${{ secrets.TF_VAR_sql_admin_password }}
+        PREFIX: ${{ secrets.TF_VAR_prefix }}
+      run: |
+        # Compose server and db names
+        SERVER="${PREFIX}-sqlsrv.database.windows.net"
+        DBNAME="${PREFIX}-quotes-db"
+        # Read seed SQL into a variable (small file assumed)
+        SEED_CONTENT=$(cat terraform/seed.sql | sed 's/"/\\"/g')
+
+        # Determine subnet resource id for ACI to run inside VNet (requires subnet created by Terraform)
+        VNET_NAME="${PREFIX}-vnet"
+        SUBNET_NAME="${PREFIX}-subnet"
+        SUBNET_ID=$(az network vnet subnet show -g ${PREFIX}-rg --vnet-name $VNET_NAME -n $SUBNET_NAME --query id -o tsv)
+
+        if [ -z "$SUBNET_ID" ]; then
+          echo "Unable to determine subnet id. Exiting."
+          exit 1
+        fi
+
+        # Run a one-off container in Azure to execute the seed inside the VNet so it can reach the private SQL endpoint
+        az container create \
+          --resource-group ${PREFIX}-rg \
+          --name seed-runner-${{ github.run_id }} \
+          --image mcr.microsoft.com/mssql-tools \
+          --restart-policy Never \
+          --subnet $SUBNET_ID \
+          --environment-variables SEED="$SEED_CONTENT" SQL_USER="$SQL_USER" SQL_PASS="$SQL_PASS" SERVER="$SERVER" DB="$DBNAME" \
+          --command-line "bash -lc 'printf "%s" \"$SEED\" > /seed.sql && /opt/mssql-tools/bin/sqlcmd -S tcp:$SERVER,1433 -U $SQL_USER -P \"$SQL_PASS\" -d $DBNAME -i /seed.sql'"
+
+        # Wait for container to finish (poll status)
+        for i in {1..60}; do
+          STATE=$(az container show -g ${PREFIX}-rg -n seed-runner-${{ github.run_id }} --query instanceView.state -o tsv)
+          echo "seed-runner state: $STATE"
+          if [[ "$STATE" == "Terminated" || "$STATE" == "Succeeded" || "$STATE" == "Failed" ]]; then
+            break
+          fi
+          sleep 5
+        done
+
+        az container logs -g ${PREFIX}-rg -n seed-runner-${{ github.run_id }} || true
+        az container delete -g ${PREFIX}-rg -n seed-runner-${{ github.run_id }} --yes || true
+
+    - name: Create contained DB user for App Managed Identity (if AD admin password provided)
+      if: ${{ secrets.TF_VAR_sql_ad_admin_password != '' }}
+      env:
+        PREFIX: ${{ secrets.TF_VAR_prefix }}
+        AD_ADMIN_UPN: ${{ secrets.TF_VAR_sql_ad_admin_login }}
+        AD_ADMIN_PWD: ${{ secrets.TF_VAR_sql_ad_admin_password }}
+      run: |
+        SERVER="${PREFIX}-sqlsrv.database.windows.net"
+        DBNAME="${PREFIX}-quotes-db"
+        APP_MI_NAME="${PREFIX}-quote-web"
+
+        # Determine subnet id
+        VNET_NAME="${PREFIX}-vnet"
+        SUBNET_NAME="${PREFIX}-subnet"
+        SUBNET_ID=$(az network vnet subnet show -g ${PREFIX}-rg --vnet-name $VNET_NAME -n $SUBNET_NAME --query id -o tsv)
+
+        if [ -z "$SUBNET_ID" ]; then
+          echo "Unable to determine subnet id. Exiting."
+          exit 1
+        fi
+
+        SQL="CREATE USER [${APP_MI_NAME}] FROM EXTERNAL PROVIDER; ALTER ROLE db_datareader ADD MEMBER [${APP_MI_NAME}]; ALTER ROLE db_datawriter ADD MEMBER [${APP_MI_NAME}];"
+
+        az container create \
+          --resource-group ${PREFIX}-rg \
+          --name db-setup-${{ github.run_id }} \
+          --image mcr.microsoft.com/mssql-tools \
+          --restart-policy Never \
+          --subnet $SUBNET_ID \
+          --command-line "bash -lc 'printf \"%s\" \"${SQL}\" > /tmp/dbsetup.sql && /opt/mssql-tools/bin/sqlcmd -S tcp:${SERVER},1433 -d ${DBNAME} -U \"${AD_ADMIN_UPN}\" -P \"${AD_ADMIN_PWD}\" -G -i /tmp/dbsetup.sql'"
+
+        for i in {1..60}; do
+          STATE=$(az container show -g ${PREFIX}-rg -n db-setup-${{ github.run_id }} --query instanceView.state -o tsv)
+          echo "db-setup state: $STATE"
+          if [[ "$STATE" == "Terminated" || "$STATE" == "Succeeded" || "$STATE" == "Failed" ]]; then
+            break
+          fi
+          sleep 5
+        done
+
+        az container logs -g ${PREFIX}-rg -n db-setup-${{ github.run_id }} || true
+        az container delete -g ${PREFIX}-rg -n db-setup-${{ github.run_id }} --yes || true

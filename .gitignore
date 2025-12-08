@@ -1,0 +1,15 @@
+# Node
+/app/node_modules/
+/app/app.zip
+
+# Terraform
+*.tfstate*
+.terraform/
+terraform/.terraform/
+
+# macOS / editor
+.DS_Store
+.vscode/
+
+# Logs
+*.log
