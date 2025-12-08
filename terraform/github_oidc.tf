@@ -41,9 +41,12 @@ variable "github_oidc_app_client_id" {
 
 # If app_object_id is not provided, create it
 locals {
-  github_oidc_app_exists    = var.github_oidc_app_object_id != ""
-  github_oidc_app_object_id = var.github_oidc_app_object_id != "" ? var.github_oidc_app_object_id : azuread_application.github_oidc_app[0].object_id
-  github_oidc_client_id     = var.github_oidc_app_client_id != "" ? var.github_oidc_app_client_id : azuread_application.github_oidc_app[0].client_id
+  github_oidc_app_exists = var.github_oidc_app_object_id != ""
+
+  # Safely resolve object_id and client_id: if the user provided them as variables, use them;
+  # otherwise use the created resource only when it exists (length > 0) to avoid indexing an empty tuple.
+  github_oidc_app_object_id = var.github_oidc_app_object_id != "" ? var.github_oidc_app_object_id : (length(azuread_application.github_oidc_app) > 0 ? azuread_application.github_oidc_app[0].object_id : "")
+  github_oidc_client_id     = var.github_oidc_app_client_id != "" ? var.github_oidc_app_client_id : (length(azuread_application.github_oidc_app) > 0 ? azuread_application.github_oidc_app[0].client_id : "")
 }
 
 # Only create the AD app if not already in state (count-based approach)
