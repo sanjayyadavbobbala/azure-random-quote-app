@@ -77,11 +77,21 @@ jobs:
         TF_STORAGE_NAME: ${{ env.TF_STORAGE_NAME }}
         TF_KEY_PREFIX: ${{ env.TF_KEY_PREFIX }}
       run: |
-        # initialize terraform with azurerm backend pointing to created storage
+        # verify remote backend blob exists and initialize terraform with reconfigure
+        echo "Checking for backend blob: ${TF_KEY_PREFIX}.terraform.tfstate"
+        az storage blob exists --account-name "${TF_STORAGE_NAME}" -c tfstate -n "${TF_KEY_PREFIX}.terraform.tfstate" --auth-mode login -o json || true
+        az storage blob list --account-name "${TF_STORAGE_NAME}" -c tfstate --auth-mode login --query '[].name' -o tsv || true
+
+        echo "Initializing terraform backend (reconfigure)"
         terraform init -backend-config="resource_group_name=${TF_BACKEND_RG}" \
           -backend-config="storage_account_name=${TF_STORAGE_NAME}" \
           -backend-config="container_name=tfstate" \
-          -backend-config="key=${TF_KEY_PREFIX}.terraform.tfstate"
+          -backend-config="key=${TF_KEY_PREFIX}.terraform.tfstate" -reconfigure
+
+        echo "Listing remote terraform state (first 200 lines)"
+        terraform state list | sed -n '1,200p' || true
+        echo "Checking key resources are present in state"
+        terraform state list | grep -E 'azurerm_resource_group.rg|azurerm_security_center_subscription_pricing.sql_defender' || echo 'Key resources not present in state'
 
     - name: Terraform Apply
       working-directory: terraform
