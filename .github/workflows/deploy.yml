@@ -13,14 +13,23 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v4
 
+    - name: Set AZURE_CREDENTIALS presence
+      id: creds_check
+      run: |
+        if [ -n "${{ secrets.AZURE_CREDENTIALS }}" ]; then
+          echo "::set-output name=has_creds::true"
+        else
+          echo "::set-output name=has_creds::false"
+        fi
+
     - name: Login to Azure (Service Principal credentials)
-      if: ${{ secrets.AZURE_CREDENTIALS != '' }}
+      if: steps.creds_check.outputs.has_creds == 'true'
       uses: azure/login@v1
       with:
         creds: ${{ secrets.AZURE_CREDENTIALS }}
 
     - name: Login to Azure (OIDC — GitHub Workload Identity)
-      if: ${{ secrets.AZURE_CREDENTIALS == '' }}
+      if: steps.creds_check.outputs.has_creds == 'false'
       uses: azure/login@v1
       with:
         client-id: ${{ secrets.AZURE_OIDC_CLIENT_ID }}
@@ -135,8 +144,17 @@ jobs:
         az container logs -g ${PREFIX}-rg -n seed-runner-${{ github.run_id }} || true
         az container delete -g ${PREFIX}-rg -n seed-runner-${{ github.run_id }} --yes || true
 
+    - name: Set AD admin password presence
+      id: adpwd_check
+      run: |
+        if [ -n "${{ secrets.TF_VAR_sql_ad_admin_password }}" ]; then
+          echo "::set-output name=has_adpwd::true"
+        else
+          echo "::set-output name=has_adpwd::false"
+        fi
+
     - name: Create contained DB user for App Managed Identity (if AD admin password provided)
-      if: ${{ secrets.TF_VAR_sql_ad_admin_password != '' }}
+      if: steps.adpwd_check.outputs.has_adpwd == 'true'
       env:
         PREFIX: ${{ secrets.TF_VAR_prefix }}
         AD_ADMIN_UPN: ${{ secrets.TF_VAR_sql_ad_admin_login }}
