@@ -99,7 +99,28 @@ jobs:
         TF_VAR_github_repo: azure-random-quote-app
         TF_VAR_github_oidc_app_object_id: "9f9098a1-d98b-4f36-8cc1-852ef29ab9ec"
         TF_VAR_github_oidc_app_client_id: "313d2d81-02a7-4d85-9d5e-ff3c89951d46"
-      run: terraform apply -auto-approve
+      run: |
+        # Apply only Azure resources; AD resources already exist and are in state
+        # Skip AD resources due to bootstrap SP permission limitations
+        terraform apply -auto-approve \
+          -target='azurerm_resource_group.rg' \
+          -target='azurerm_mssql_server.sql' \
+          -target='azurerm_mssql_database.app' \
+          -target='azurerm_key_vault.kv' \
+          -target='azurerm_key_vault_secret.sql_connection_string' \
+          -target='azurerm_key_vault_access_policy.app_policy' \
+          -target='azurerm_service_plan.asp' \
+          -target='azurerm_virtual_network.vnet' \
+          -target='azurerm_subnet.integration_subnet' \
+          -target='azurerm_subnet.privateendpoint_subnet' \
+          -target='azurerm_private_endpoint.sql_pe' \
+          -target='azurerm_linux_web_app.app' \
+          -target='azurerm_app_service_virtual_network_swift_connection.app_vnet_integration' \
+          -target='azurerm_log_analytics_workspace.law' \
+          -target='azurerm_monitor_diagnostic_setting.sql_diagnostics' \
+          -target='azurerm_monitor_diagnostic_setting.webapp_diagnostics' \
+          -target='azurerm_monitor_autoscale_setting.webapp_autoscale' \
+          -target='azurerm_security_center_subscription_pricing.sql_defender'
 
     - name: Create App package
       run: |
