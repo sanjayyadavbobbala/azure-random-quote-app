@@ -28,13 +28,15 @@ variable "subnet_prefix" {
 }
 
 variable "sql_ad_admin_object_id" {
-  description = "Object ID of the Azure AD user/group to set as SQL AD administrator"
+  description = "Object ID of the Azure AD user/group to set as SQL AD administrator (optional)"
   type        = string
+  default     = ""
 }
 
 variable "sql_ad_admin_login" {
-  description = "Login name (UPN) for the Azure AD administrator for SQL (e.g., admin@contoso.com)"
+  description = "Login name (UPN) for the Azure AD administrator for SQL (e.g., admin@contoso.com) (optional)"
   type        = string
+  default     = ""
 }
 
 variable "sql_admin_login" {

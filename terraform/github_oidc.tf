@@ -27,30 +27,48 @@ variable "github_branch" {
   default     = "main"
 }
 
-resource "azuread_application" "github_oidc_app" {
+# Look for the existing AD application. If not found, create it.
+# This approach allows CI to use bootstrap credentials without needing full AD permissions.
+data "azuread_application" "existing_github_oidc_app" {
   display_name = "${var.prefix}-github-oidc-app"
 }
 
+# Use the existing app if found; otherwise, create one
+locals {
+  github_oidc_app_exists = try(data.azuread_application.existing_github_oidc_app.object_id != null && data.azuread_application.existing_github_oidc_app.object_id != "", false)
+}
+
+resource "azuread_application" "github_oidc_app" {
+  count        = local.github_oidc_app_exists ? 0 : 1
+  display_name = "${var.prefix}-github-oidc-app"
+}
+
+# Reference existing app if it exists, otherwise use the newly created one
+locals {
+  github_oidc_app_object_id = local.github_oidc_app_exists ? data.azuread_application.existing_github_oidc_app.object_id : azuread_application.github_oidc_app[0].object_id
+  github_oidc_client_id     = local.github_oidc_app_exists ? data.azuread_application.existing_github_oidc_app.client_id : azuread_application.github_oidc_app[0].client_id
+}
+
 resource "azuread_service_principal" "github_oidc_sp" {
-  client_id = azuread_application.github_oidc_app.client_id
+  client_id = local.github_oidc_client_id
 }
 
 # Federated identity credential to allow GitHub Actions OIDC tokens
 resource "azuread_application_federated_identity_credential" "github_fed" {
-  application_object_id = azuread_application.github_oidc_app.object_id
-  display_name          = "github-${var.prefix}-cred"
-  issuer                = "https://token.actions.githubusercontent.com"
-  subject               = "repo:${var.github_owner}/${var.github_repo}:ref:refs/heads/${var.github_branch}"
-  audiences             = ["api://AzureADTokenExchange"]
+  application_id = local.github_oidc_app_object_id
+  display_name   = "github-${var.prefix}-cred"
+  issuer         = "https://token.actions.githubusercontent.com"
+  subject        = "repo:${var.github_owner}/${var.github_repo}:ref:refs/heads/${var.github_branch}"
+  audiences      = ["api://AzureADTokenExchange"]
 }
 
 # Add federated identity for environment:production subject claim (for GitHub Actions environments)
 resource "azuread_application_federated_identity_credential" "github_fed_env" {
-  application_object_id = azuread_application.github_oidc_app.object_id
-  display_name          = "github-${var.prefix}-env-production-cred"
-  issuer                = "https://token.actions.githubusercontent.com"
-  subject               = "repo:${var.github_owner}/${var.github_repo}:environment:production"
-  audiences             = ["api://AzureADTokenExchange"]
+  application_id = local.github_oidc_app_object_id
+  display_name   = "github-${var.prefix}-env-production-cred"
+  issuer         = "https://token.actions.githubusercontent.com"
+  subject        = "repo:${var.github_owner}/${var.github_repo}:environment:production"
+  audiences      = ["api://AzureADTokenExchange"]
 }
 
 # Grant the service principal Contributor role at subscription level so CI can create resource groups (e.g., for tfstate backend) and manage resources
@@ -63,7 +81,7 @@ resource "azurerm_role_assignment" "sp_subscription_assignment" {
 }
 
 output "github_oidc_client_id" {
-  value       = azuread_application.github_oidc_app.client_id
+  value       = local.github_oidc_client_id
   description = "Client ID (application id) for GitHub OIDC service principal. Use this in GitHub Actions to login via OIDC."
 }
 

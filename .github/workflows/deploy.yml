@@ -90,9 +90,13 @@ jobs:
         TF_VAR_environment: ${{ secrets.TF_VAR_environment }}
         TF_VAR_sql_admin_login: ${{ secrets.TF_VAR_sql_admin_login }}
         TF_VAR_sql_admin_password: ${{ secrets.TF_VAR_sql_admin_password }}
+        TF_VAR_sql_ad_admin_login: ${{ secrets.TF_VAR_sql_ad_admin_login || '' }}
+        TF_VAR_sql_ad_admin_object_id: ${{ secrets.TF_VAR_sql_ad_admin_object_id || '' }}
         TF_VAR_tenant_id: ${{ secrets.TF_VAR_tenant_id }}
         TF_VAR_key_vault_admin_object_id: ${{ secrets.TF_VAR_key_vault_admin_object_id }}
         TF_VAR_app_service_sku: ${{ secrets.TF_VAR_app_service_sku }}
+        TF_VAR_github_owner: sanjayyadavbobbala
+        TF_VAR_github_repo: azure-random-quote-app
       run: terraform apply -auto-approve
 
     - name: Create App package
