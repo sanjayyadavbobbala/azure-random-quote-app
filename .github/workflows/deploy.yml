@@ -69,6 +69,7 @@ jobs:
         echo "TF_STORAGE_NAME=$STORAGE_NAME" >> $GITHUB_ENV
 
     - name: Terraform Init (with backend)
+      working-directory: terraform
       env:
         TF_BACKEND_RG: ${{ env.TF_BACKEND_RG }}
         TF_STORAGE_NAME: ${{ env.TF_STORAGE_NAME }}
@@ -81,6 +82,7 @@ jobs:
           -backend-config="key=${TF_KEY_PREFIX}.terraform.tfstate"
 
     - name: Terraform Apply
+      working-directory: terraform
       env:
         TF_VAR_prefix: ${{ secrets.TF_VAR_prefix }}
         TF_VAR_location: ${{ secrets.TF_VAR_location }}
