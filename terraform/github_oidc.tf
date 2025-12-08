@@ -8,6 +8,9 @@
     to use OIDC with the created client id.
 */
 
+# Get current subscription context for role assignments
+data "azurerm_client_config" "current" {}
+
 variable "github_owner" {
   type        = string
   description = "GitHub repository owner (org or user)"
@@ -41,9 +44,18 @@ resource "azuread_application_federated_identity_credential" "github_fed" {
   audiences             = ["api://AzureADTokenExchange"]
 }
 
-# Grant the service principal Contributor role on the resource group so CI can apply changes there.
-resource "azurerm_role_assignment" "sp_rg_assignment" {
-  scope                = azurerm_resource_group.rg.id
+# Add federated identity for environment:production subject claim (for GitHub Actions environments)
+resource "azuread_application_federated_identity_credential" "github_fed_env" {
+  application_object_id = azuread_application.github_oidc_app.object_id
+  display_name          = "github-${var.prefix}-env-production-cred"
+  issuer                = "https://token.actions.githubusercontent.com"
+  subject               = "repo:${var.github_owner}/${var.github_repo}:environment:production"
+  audiences             = ["api://AzureADTokenExchange"]
+}
+
+# Grant the service principal Contributor role at subscription level so CI can create resource groups (e.g., for tfstate backend) and manage resources
+resource "azurerm_role_assignment" "sp_subscription_assignment" {
+  scope                = "/subscriptions/${data.azurerm_client_config.current.subscription_id}"
   role_definition_name = "Contributor"
   principal_id         = azuread_service_principal.github_oidc_sp.object_id
 
