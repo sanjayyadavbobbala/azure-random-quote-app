@@ -112,8 +112,31 @@ jobs:
         TF_VAR_github_oidc_app_object_id: "9f9098a1-d98b-4f36-8cc1-852ef29ab9ec"
         TF_VAR_github_oidc_app_client_id: "313d2d81-02a7-4d85-9d5e-ff3c89951d46"
       run: |
+        # Ensure backend is initialized against the expected remote state
+        terraform init -backend-config="resource_group_name=${TF_BACKEND_RG}" \
+          -backend-config="storage_account_name=${TF_STORAGE_NAME}" \
+          -backend-config="container_name=tfstate" \
+          -backend-config="key=${TF_KEY_PREFIX}.terraform.tfstate" -reconfigure
+
+        # compute normalized prefix used in resource names
+        PREFIX_LOWER=$(echo "${TF_VAR_prefix}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cut -c1-16)
+
+        # If key resources aren't present in state, import them so apply won't fail
+        if ! terraform state list | grep -q '^azurerm_resource_group.rg$'; then
+          echo "Importing resource group into state"
+          terraform import azurerm_resource_group.rg "/subscriptions/${ARM_SUBSCRIPTION_ID}/resourceGroups/${PREFIX_LOWER}-rg" || true
+        else
+          echo "Resource group already in state"
+        fi
+
+        if ! terraform state list | grep -q '^azurerm_security_center_subscription_pricing.sql_defender$'; then
+          echo "Importing Security Center subscription pricing into state"
+          terraform import azurerm_security_center_subscription_pricing.sql_defender "/subscriptions/${ARM_SUBSCRIPTION_ID}/providers/Microsoft.Security/pricings/SqlServers" || true
+        else
+          echo "Security Center pricing already in state"
+        fi
+
         # Apply only Azure resources; AD resources already exist and are in state
-        # Skip AD resources due to bootstrap SP permission limitations
         terraform apply -auto-approve \
           -target='azurerm_resource_group.rg' \
           -target='azurerm_mssql_server.sql' \
